@@ -235,3 +235,23 @@ func TestArrivalGroupAccumulatorTWCCRollover(t *testing.T) {
 	assert.Len(t, groups, 2)
 	assert.Equal(t, 64*time.Millisecond, groups[1].arrival.Sub(groups[0].arrival))
 }
+
+// A link that is always full delivers its packets back to back, each later than
+// it was sent. They must not all count as one burst.
+func TestArrivalGroupAccumulator_FullLink(t *testing.T) {
+	start := time.Unix(1, 0)
+	acks := make([]cc.Acknowledgment, 1000)
+	for i := range acks {
+		acks[i] = cc.Acknowledgment{
+			// Frames of 16 packets, sent every 32 ms and received without a gap.
+			Departure: start.Add(time.Duration(i/16)*32*time.Millisecond + time.Duration(i%16)*10*time.Microsecond),
+			Arrival:   start.Add(200*time.Millisecond + time.Duration(i)*2*time.Millisecond),
+		}
+	}
+	in := make(chan []cc.Acknowledgment, 1)
+	in <- acks
+	close(in)
+	groups := 0
+	newArrivalGroupAccumulator().run(in, func(arrivalGroup) { groups++ })
+	assert.GreaterOrEqual(t, groups, 10)
+}

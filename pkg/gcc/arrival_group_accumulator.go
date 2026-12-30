@@ -13,6 +13,7 @@ type arrivalGroupAccumulator struct {
 	interDepartureThreshold          time.Duration
 	interArrivalThreshold            time.Duration
 	interGroupDelayVariationTreshold time.Duration
+	maxBurstDuration                 time.Duration
 }
 
 func newArrivalGroupAccumulator() *arrivalGroupAccumulator {
@@ -20,16 +21,19 @@ func newArrivalGroupAccumulator() *arrivalGroupAccumulator {
 		interDepartureThreshold:          5 * time.Millisecond,
 		interArrivalThreshold:            5 * time.Millisecond,
 		interGroupDelayVariationTreshold: 0,
+		maxBurstDuration:                 100 * time.Millisecond,
 	}
 }
 
 func (a *arrivalGroupAccumulator) run(in <-chan []cc.Acknowledgment, agWriter func(arrivalGroup)) {
 	init := false
 	group := arrivalGroup{}
+	var firstArrival time.Time
 	for acks := range in {
 		for _, next := range acks {
 			if !init {
 				group = newArrivalGroup(next)
+				firstArrival = next.Arrival
 				init = true
 
 				continue
@@ -49,8 +53,12 @@ func (a *arrivalGroupAccumulator) run(in <-chan []cc.Acknowledgment, agWriter fu
 
 				// A Packet which has an inter-arrival time less than burst_time and
 				// an inter-group delay variation d(i) less than 0 is considered
-				// being part of the current group of packets.
-				if interArrivalTimePkt(group, next) <= a.interArrivalThreshold &&
+				// being part of the current group of packets. Behind a full link
+				// that is true of every packet, so a burst has a longest duration,
+				// as in libwebrtc: without one the group never ends, and the
+				// estimator hears nothing for as long as the link stays full.
+				if next.Arrival.Sub(firstArrival) < a.maxBurstDuration &&
+					interArrivalTimePkt(group, next) <= a.interArrivalThreshold &&
 					interGroupDelayVariationPkt(group, next) < a.interGroupDelayVariationTreshold {
 					group.add(next)
 
@@ -59,6 +67,7 @@ func (a *arrivalGroupAccumulator) run(in <-chan []cc.Acknowledgment, agWriter fu
 
 				agWriter(group)
 				group = newArrivalGroup(next)
+				firstArrival = next.Arrival
 			}
 		}
 	}
